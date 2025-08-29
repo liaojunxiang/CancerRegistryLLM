@@ -2563,255 +2563,323 @@ if __name__ == "__main__":
     # [Cell 69] 主流程：GRADE_P
     # - 索引檢索 → 後處理 → 必要時反思 → 輸出與評估
     # ===== Minimal entry for API integration =====
-    # 這個函式會被 app2.py 呼叫。先做基本防呆與回傳格式，再逐步把你的模型流程接進來。
 
 #新加的部分
-# ===================== JSON-IN / JSON-OUT 入口（新增） =====================
-# 直接吃 API 的 JSON（dict 或 list[dict]）
-# 有 OPENAI_API_KEY 或 HF_LOCAL_MODEL 就走 LLM，否則回退簡易規則。
-from typing import Any
-import os, json, re, time
 
-def _concat_reports_text(item: dict) -> str:
-    """將某位病人的 Reports 合併為純文字（每份報告一行）：
-    格式：[Exam_Name] (日期) 報告全文；多份報告以換行分隔。
-    供 LLM 與規則法共同使用。
-    """
-    parts = []
+
+from typing import Any, List, Dict, Optional
+import json, re
+import torch
+
+from llama_index.core import Document, VectorStoreIndex, Settings, PromptTemplate
+from llama_index.llms.huggingface import HuggingFaceLLM
+from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from llama_index.postprocessor.flag_embedding_reranker import FlagEmbeddingReranker
+
+#改ollama地端api方式
+_HF_MODEL_ID = "microsoft/Phi-3-mini-4k-instruct"  
+_EMBED_MODEL_ID = "BAAI/bge-m3"                    
+
+# ==== 要求模型輸出嚴格的 JSON ====
+_SYSTEM_PROMPT = (
+    "You are a medical coding assistant for cancer registry. "
+    "Respond with ONE and ONLY ONE compact JSON object. No markdown, no prose, no extra text."
+)
+_QUERY_WRAPPER = PromptTemplate("{query_str}")
+
+# ====== 初始化 LLM/Embedding（僅第一次呼叫時執行） ======
+def _ensure_llm_and_embed_once():
+    if getattr(Settings, "_cr_inited_api_v3", False):
+        return
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA GPU 未啟用，請確認環境")
+
+    try:
+        # 嘗試使用 4bit 量化
+        from transformers import BitsAndBytesConfig
+        quant = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.float16,
+        )
+        llm = HuggingFaceLLM(
+            model_name=_HF_MODEL_ID,
+            tokenizer_name=_HF_MODEL_ID,
+            device_map="auto",
+            context_window=4096,
+            max_new_tokens=256,
+            generate_kwargs={"do_sample": False},
+            system_prompt=_SYSTEM_PROMPT,
+            query_wrapper_prompt=_QUERY_WRAPPER,
+            model_kwargs={"quantization_config": quant, "torch_dtype": torch.float16},
+        )
+        print("[CR] 已用 GPU 4bit 量化載入 LLM")
+    except Exception as e:
+        # 如果 4bit 載入失敗，改回全精度 GPU
+        print(f"[CR] 4bit 載入失敗，改用全精度 GPU: {e}")
+        llm = HuggingFaceLLM(
+            model_name=_HF_MODEL_ID,
+            tokenizer_name=_HF_MODEL_ID,
+            device_map="auto",
+            context_window=4096,
+            max_new_tokens=256,
+            generate_kwargs={"do_sample": False},
+            system_prompt=_SYSTEM_PROMPT,
+            query_wrapper_prompt=_QUERY_WRAPPER,
+            model_kwargs={"torch_dtype": torch.float16},
+        )
+
+    try:
+        embed = HuggingFaceEmbedding(model_name=_EMBED_MODEL_ID)
+    except Exception:
+        # 如果主要嵌入模型失敗，退回 MiniLM
+        embed = HuggingFaceEmbedding(model_name="sentence-transformers/all-MiniLM-L6-v2")
+
+    Settings.llm = llm
+    Settings.embed_model = embed
+    Settings._cr_inited_api_v3 = True
+
+
+# ====== 將輸入的多份報告轉成 LlamaIndex 的 Document ======
+def _item_to_documents(item: dict) -> List[Document]:
+    docs: List[Document] = []
     for r in item.get("Reports", []) or []:
-        name = r.get("Exam_Name") or ""
-        date = r.get("Exam_Date") or r.get("ClinicBookDate") or ""
-        txt  = r.get("ReportContent") or ""
-        segs = []
-        if name: segs.append(f"[{name}]")
-        if date: segs.append(f"({date})")
-        if txt:  segs.append(txt)
-        if segs:
-            parts.append(" ".join(segs))
-    return "\n".join(parts) if parts else "No report content provided."
+        txt = (r.get("ReportContent") or "").strip()
+        if not txt:
+            continue
+        docs.append(Document(
+            text=txt,
+            metadata={
+                "exam_name": r.get("Exam_Name") or "",
+                "exam_date": r.get("Exam_Date") or r.get("ClinicBookDate") or "",
+                "report_type": str(r.get("Report_Type", "")),
+                "report_id": r.get("Report_ID") or "",
+                "appointment_id": r.get("Appointment_ID") or "",
+            }
+        ))
+    if not docs:
+        # 如果完全沒報告，補一份空報告
+        docs.append(Document(text="No report content provided.", metadata={"report_type": "NA"}))
+    return docs
 
-def _llm_complete(prompt: str) -> str:
-    """統一的 LLM 呼叫介面：
-    1) 先嘗試 OpenAI（需 OPENAI_API_KEY, 可用 OPENAI_MODEL 改模型；預設 gpt-4o-mini）
-    2) 再嘗試本地 HuggingFace（需 HF_LOCAL_MODEL；自動 GPU 映射/精度）
-    3) 全部無法 → 回 'Empty Response'，供規則回退使用。
-    """
-    # OpenAI 優先
-    api_key = os.getenv("OPENAI_API_KEY")
-    model   = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    if api_key:
+
+# ====== 工具：從模型回覆抓第一個 JSON ======
+def _extract_first_json_obj(text: str) -> str:
+    if not text:
+        return ""
+    s = text.find("{")
+    if s == -1:
+        return ""
+    stack = 0
+    for i in range(s, len(text)):
+        if text[i] == "{":
+            stack += 1
+        elif text[i] == "}":
+            stack -= 1
+            if stack == 0:
+                return text[s:i+1].strip()
+    return text[s:].strip()
+
+# ====== 工具：容錯 JSON parser（修復常見錯誤） ======
+def _json_load_relaxed(s: str) -> Optional[dict]:
+    if not s:
+        return None
+    txt = s.strip()
+    txt = re.sub(r'(?m)^\s*\d+\s*$', '', txt)  # 移除單獨行號
+    txt = txt.replace("\x00", "")
+    candidates = [
+        txt,
+        txt.replace("“", "\"").replace("”", "\"").replace("’", "'"),
+        re.sub(r",\s*([}\]])", r"\1",
+               txt.replace("“", "\"").replace("”", "\"").replace("’", "'")),
+    ]
+    for c in candidates:
         try:
-            from openai import OpenAI
-            client = OpenAI(api_key=api_key)
-            resp = client.chat.completions.create(
-                model=model,
-                messages=[
-                    {"role":"system","content":"You are a helpful medical coding assistant."},
-                    {"role":"user","content":prompt}
-                ],
-                temperature=0.0,
-            )
-            return (resp.choices[0].message.content or "").strip()
+            return json.loads(c)
         except Exception:
-            pass
-    # 本地 HuggingFace
-    hf_model = os.getenv("HF_LOCAL_MODEL")
-    if hf_model:
-        try:
-            from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
-            tok = AutoTokenizer.from_pretrained(hf_model)
-            mdl = AutoModelForCausalLM.from_pretrained(hf_model,
-                    device_map="auto",          # 會自動把權重分配到可用 GPU
-                    torch_dtype="auto"          # 依卡自動半精度/單精度
-                    )
-            gen = pipeline("text-generation", model=mdl, tokenizer=tok)
-            out = gen(prompt, max_length=800, do_sample=False)[0]["generated_text"]
-            return out[len(prompt):].strip() or out.strip()
-        except Exception:
-            pass
-    return "Empty Response"  # 規則回退會用到
+            continue
+    return None
 
-#把前一步的報告文字包成單一 JSON 回覆的任務
 
-#要 primary site（C339~C349）與 laterality（1/2/3/4），並附 explain/cite。
-def _prompt_psl(text: str) -> str:
-    return f"""
-You will read a patient's reports and extract fields for lung cancer registry.
-Return one JSON with keys exactly:
-  "primary site": one of C339,C340,C341,C342,C343,C348,C349,
-  "laterality": one of 1,2,3,4 (1=Right,2=Left,3=Unilateral unknown,4=Bilateral),
-  "explain": reason,
-  "cite": quotes.
-Reports:
-{text}
-Only return one JSON. No extra text.
-""".strip()
+# ====== 後處理（當舊版不存在時使用） ======
+def _canon_psl(d: dict) -> dict:
+    """Primary site / Laterality 正規化"""
+    out = {}
+    for k in d.keys():
+        kn = k.strip().lower().replace("_"," ").replace("-", " ")
+        if kn == "primary site":
+            out["primary site"] = str(d[k]).upper()
+        elif kn == "laterality":
+            val = str(d[k]).strip()
+            map_lat = {
+                "right":"1","left":"2","unilateral unknown":"3","bilateral":"4",
+                "右":"1","左":"2","雙側":"4","兩側":"4"
+            }
+            out["laterality"] = map_lat.get(val.lower(), val)
+    return out
 
-#要 histology（如 Adenocarcinoma / Squamous / Small cell），並附 explain/cite。
-def _prompt_histology(text: str) -> str:
-    return f"""
-Extract lung cancer histology.
-Return one JSON with keys:
-  "histology": e.g., Adenocarcinoma / Squamous cell carcinoma / Small cell carcinoma,
-  "explain": reason, "cite": quotes.
-Reports:
-{text}
-Only return one JSON.
-""".strip()
+def _canon_histology(d: dict) -> dict:
+    """Histology 正規化"""
+    v = str(d.get("histology") or d.get("Histology") or "").strip().lower()
+    if "adeno" in v: v = "Adenocarcinoma"
+    elif "squamous" in v: v = "Squamous cell carcinoma"
+    elif "small" in v: v = "Small cell carcinoma"
+    else: v = v.title() if v else "NA"
+    return {"histology": v}
 
-#要病理 TNM（PT*, PN*, PM* 或 X/B），並附 explain/cite。
-def _prompt_tnm(text: str) -> str:
-    return f"""
-Extract pathologic TNM for lung cancer.
-Return one JSON with keys:
-  "pathologic T": PT1A/PT1B/PT2A/PT2B/PT3/PT4 or X,
-  "pathologic N": PN0/PN1/PN2/PN3 or X,
-  "pathologic M": PM0/PM1 or B,
-  "explain": reason, "cite": quotes.
-Reports:
-{text}
-Only return one JSON.
-""".strip()
-#要腫瘤最大徑（mm），並附 explain/cite。
-def _prompt_tsize(text: str) -> str:
-    return f"""
-Extract the primary tumor size (largest diameter) in millimeters.
-Return one JSON with keys:
-  "tumor size": like "32 mm" or "NA",
-  "explain": reason, "cite": quotes.
-Reports:
-{text}
-Only return one JSON.
-""".strip()
-#要淋巴結檢查/陽性數（兩位數碼，如 "00","10","90","99"...），並附 explain/cite。
-def _prompt_nodes(text: str) -> str:
-    return f"""
-Extract regional lymph nodes information for lung cancer.
-Return one JSON with keys:
-  "regional lymph nodes examined": two-digit code (e.g., "00","01","10","90","99"),
-  "regional lymph nodes positive": two-digit code (e.g., "00","01","10","90","99"),
-  "explain": reason, "cite": quotes.
-Reports:
-{text}
-Only return one JSON.
-""".strip()
+def _canon_tnm(d: dict) -> dict:
+    """TNM 正規化，並自動補 P 前綴"""
+    def up(v: Any) -> str:
+        return str(v).strip().upper()
+    t = up(d.get("pathologic T","") or d.get("T",""))
+    n = up(d.get("pathologic N","") or d.get("N",""))
+    m = up(d.get("pathologic M","") or d.get("M",""))
+    # 自動補前綴
+    if re.fullmatch(r"T\d[A-B]?", t): t = "P" + t
+    if re.fullmatch(r"N[0-3]", n):    n = "P" + n
+    if m in {"M0","M1"}:              m = "P" + m
+    T_SET = {"PT1A","PT1B","PT2A","PT2B","PT3","PT4","X"}
+    N_SET = {"PN0","PN1","PN2","PN3","X"}
+    M_SET = {"PM0","PM1","B"}
+    if t not in T_SET: t = "X"
+    if n not in N_SET: n = "X"
+    if m not in M_SET: m = "B"
+    return {"pathologic T": t, "pathologic N": n, "pathologic M": m}
 
-def _rules_guess(text: str) -> dict:
-    """規則回退：用正則在原文中大致猜測 laterality/size/histology/TNM 等欄位。
-                盡量填可判斷的值，其他維持 'NA' 或保守預設，避免整體報銷。
-    """
-    guess = {"primary site":"C349","laterality":"3","histology":"NA",
-             "pathologic T":"X","pathologic N":"X","pathologic M":"B",
-             "tumor size":"NA",
-             "regional lymph nodes examined":"99","regional lymph nodes positive":"99"}
-    if re.search(r'\b(?:right|rt\.?)\b', text, re.I): guess["laterality"]="1"
-    if re.search(r'\b(?:left|lt\.?)\b', text, re.I):  guess["laterality"]="2"
-    if re.search(r'\bbilateral\b', text, re.I):       guess["laterality"]="4"
-    m = re.search(r'(\d+(?:\.\d+)?)\s*(cm|mm)\b', text, re.I)
+def _canon_tsize(d: dict) -> dict:
+    """腫瘤大小正規化，固定輸出 mm"""
+    v = str(d.get("tumor size","") or d.get("TSIZE","") or "").strip()
+    m = re.search(r'(\d+(?:\.\d+)?)\s*(cm|mm)\b', v, re.I)
     if m:
-        val,unit = m.groups()
+        val, unit = m.groups()
         mm = float(val) * (10 if unit.lower()=="cm" else 1)
-        guess["tumor size"] = f"{int(round(mm))} mm"
-    for h in ["adenocarcinoma","squamous cell carcinoma","small cell carcinoma"]:
-        if re.search(h, text, re.I):
-            guess["histology"] = h.title()
-            break
-    t = re.findall(r'\bpT\d[AaBb]?\b', text);  n = re.findall(r'\bpN[0-3]\b', text);  m = re.findall(r'\bpM[01]\b', text)
-    if t: guess["pathologic T"] = t[0].upper().replace("PT","PT")
-    if n: guess["pathologic N"] = n[0].upper().replace("PN","PN")
-    if m: guess["pathologic M"] = m[0].upper().replace("PM","PM")
-    return guess
+        v = f"{int(round(mm))}"   # 固定輸出整數 mm
+    return {"tumor size": v if v else "NA"}
 
+def _canon_nodes(d: dict) -> dict:
+    """淋巴結檢查/陽性數正規化，必須兩位數，否則補 99"""
+    exm = str(d.get("regional lymph nodes examined","") or "").strip()
+    pos = str(d.get("regional lymph nodes positive","") or "").strip()
+    def two(s): return s if re.fullmatch(r"\d{2}", s or "") else "99"
+    return {"regional lymph nodes examined": two(exm),
+            "regional lymph nodes positive": two(pos)}
+
+
+# ====== Prompt 樣板 ======
+def _prompt_psl(text: str) -> str: return f"Extract primary site and laterality. Return JSON only.\nReports:\n{text}"
+def _prompt_histology(text: str) -> str: return f"Extract histology. Return JSON only.\nReports:\n{text}"
+def _prompt_tnm(text: str) -> str: return f"Extract pathologic TNM. Return JSON only.\nReports:\n{text}"
+def _prompt_tsize(text: str) -> str: return f"Extract tumor size. Return JSON only.\nReports:\n{text}"
+def _prompt_nodes(text: str) -> str: return f"Extract lymph nodes. Return JSON only.\nReports:\n{text}"
+
+
+# ====== 舊後處理的保底全域與 slots 初始化 ======
+try:
+    patients_label  # noqa: F821
+except NameError:
+    patients_label = {}
+
+def _ensure_pid_slots(predict: Dict[str, Dict[str, str]], pid: str) -> None:
+    """確保每個病人的 dict 有需要的 key，避免舊後處理 KeyError"""
+    if pid not in predict:
+        predict[pid] = {}
+    default_keys = [
+        "CASITE", "LATERALITY", "HISTOLOGY",
+        "PATH_T", "PATH_N", "PATH_M",
+        "TSIZE", "NODE_EXAMINED", "NODE_POSITIVE",
+        "EXPLAIN", "CITE"
+    ]
+    for k in default_keys:
+        predict[pid].setdefault(k, "NA")
+
+
+# ====== 主流程：優先舊後處理，缺少時退回 _canon_* ======
 def run_pipeline(items: Any):
-    """主流程（JSON in → 預測 → JSON out）
-    - 接 dict 或 list[dict]（病人） → 規整成 list
-    - 有 OPENAI_API_KEY 或 HF_LOCAL_MODEL → LLM 逐任務抽取；任何一步失敗即規則回補
-    - 否則全程規則估（real-lite）
-    - 組裝 results 與填答率 evaluation 後回傳
     """
-    t0 = time.time()
+    主 API 執行流程：
+    1. 初始化 LLM/Embedding
+    2. 對每個病人建立索引與查詢
+    3. 依序問 5 類問題（PSL/Histology/TNM/TSIZE/Nodes）
+    4. 嘗試呼叫舊後處理；若不存在則退回 _canon_*。
+    5. 回傳結果
+    """
+    _ensure_llm_and_embed_once()
+
     if isinstance(items, dict):
         items = [items]
-    assert isinstance(items, list), "items 必須是 list[dict] 或 dict"
 
-    # 準備空的 GT 容器，讓後處理函式能取到（即便沒有真值）
-    global patients_label
-    patients_label = {}
-    for it in items:
-        pid = it.get("Patient_ID","NA")
-        patients_label[pid] = {
-            "CASITE":[], "LATERALITY":[], "HISTOLOGY":[],
-            "PATH_T":[], "PATH_N":[], "PATH_M":[], "TSIZE":[],
-            "NODE_EXAMINED":[], "NODE_POSITIVE":[]
-        }
-
-    patients_predict = {}
-    mode = "real-lite"
-    if os.getenv("OPENAI_API_KEY") or os.getenv("HF_LOCAL_MODEL"):
-        mode = "real-llm"
+    reranker = FlagEmbeddingReranker(model="BAAI/bge-reranker-v2-m3", top_n=5)
+    top_k = 5
+    think_text = "NA"
+    patients_predict: Dict[str, Dict[str, str]] = {}
 
     for it in items:
-        pid = it.get("Patient_ID","NA")
-        txt = _concat_reports_text(it)
-        patients_predict[pid] = {}
+        pid: str = it.get("Patient_ID", "NA")
+        docs = _item_to_documents(it)
+        _ensure_pid_slots(patients_predict, pid)
 
-        if mode == "real-llm":
-            # 逐任務呼叫 LLM；若出錯（例如解析 JSON 失敗）就用規則填補該任務
-            try:
-                r = _llm_complete(_prompt_psl(txt))
-                primary_site_laterality_post_processing(pid, r, patients_predict, top_k=5, think_text='NA')
-            except Exception:
-                g = _rules_guess(txt)
-                patients_predict[pid]["CASITE"] = g["primary site"]
-                patients_predict[pid]["LATERALITY"] = g["laterality"]
+        # 建立 LlamaIndex 向量索引與查詢引擎
+        index = VectorStoreIndex.from_documents(docs)
+        query_engine = index.as_query_engine(
+            similarity_top_k=8,
+            postprocessors=[reranker],
+            response_mode="compact",
+        )
+        merged_text = "\n".join([d.text for d in docs])[:4000]
 
-            try:
-                r = _llm_complete(_prompt_histology(txt))
-                histology_post_processing(pid, r, patients_predict, top_k=5, think_text='NA')
-            except Exception:
-                g = _rules_guess(txt)
-                patients_predict[pid]["HISTOLOGY"] = g["histology"]
+        # 1) Primary site + Laterality
+        raw_psl = str(query_engine.query(_prompt_psl(merged_text)))
+        try:
+            primary_site_laterality_post_processing(pid, raw_psl, patients_predict, top_k, think_text)  # noqa: F821
+        except NameError:
+            js = _json_load_relaxed(_extract_first_json_obj(raw_psl)) or {}
+            can = _canon_psl(js)
+            patients_predict[pid]["CASITE"] = can.get("primary site","NA")
+            patients_predict[pid]["LATERALITY"] = can.get("laterality","NA")
 
-            try:
-                r = _llm_complete(_prompt_tnm(txt))
-                pathologic_TNM_post_processing(pid, r, patients_predict, top_k=5, think_text='NA')
-            except Exception:
-                g = _rules_guess(txt)
-                patients_predict[pid]["PATH_T"] = g["pathologic T"]
-                patients_predict[pid]["PATH_N"] = g["pathologic N"]
-                patients_predict[pid]["PATH_M"] = g["pathologic M"]
+        # 2) Histology
+        raw_histo = str(query_engine.query(_prompt_histology(merged_text)))
+        try:
+            histology_post_processing(pid, raw_histo, patients_predict, top_k, think_text)  # noqa: F821
+        except NameError:
+            js = _json_load_relaxed(_extract_first_json_obj(raw_histo)) or {}
+            patients_predict[pid]["HISTOLOGY"] = _canon_histology(js).get("histology","NA")
 
-            try:
-                r = _llm_complete(_prompt_tsize(txt))
-                tumor_size_post_processing(pid, r, patients_predict, top_k=5, think_text='NA')
-            except Exception:
-                g = _rules_guess(txt)
-                patients_predict[pid]["TSIZE"] = g["tumor size"]
+        # 3) Pathologic TNM
+        raw_tnm = str(query_engine.query(_prompt_tnm(merged_text)))
+        try:
+            pathologic_TNM_post_processing(pid, raw_tnm, patients_predict, top_k, think_text)  # noqa: F821
+        except NameError:
+            js = _json_load_relaxed(_extract_first_json_obj(raw_tnm)) or {}
+            can = _canon_tnm(js)
+            patients_predict[pid]["PATH_T"] = can.get("pathologic T","NA")
+            patients_predict[pid]["PATH_N"] = can.get("pathologic N","NA")
+            patients_predict[pid]["PATH_M"] = can.get("pathologic M","NA")
 
-            try:
-                r = _llm_complete(_prompt_nodes(txt))
-                node_examined_positive_post_processing(pid, r, patients_predict, top_k=5, think_text='NA')
-            except Exception:
-                g = _rules_guess(txt)
-                patients_predict[pid]["NODE_EXAMINED"] = g["regional lymph nodes examined"]
-                patients_predict[pid]["NODE_POSITIVE"]  = g["regional lymph nodes positive"]
-        else:
-            # 純規則模式（未提供任何模型資源）
-            g = _rules_guess(txt)
-            patients_predict[pid]["CASITE"] = g["primary site"]
-            patients_predict[pid]["LATERALITY"] = g["laterality"]
-            patients_predict[pid]["HISTOLOGY"] = g["histology"]
-            patients_predict[pid]["PATH_T"] = g["pathologic T"]
-            patients_predict[pid]["PATH_N"] = g["pathologic N"]
-            patients_predict[pid]["PATH_M"] = g["pathologic M"]
-            patients_predict[pid]["TSIZE"] = g["tumor size"]
-            patients_predict[pid]["NODE_EXAMINED"] = g["regional lymph nodes examined"]
-            patients_predict[pid]["NODE_POSITIVE"]  = g["regional lymph nodes positive"]
+        # 4) Tumor size
+        raw_tsize = str(query_engine.query(_prompt_tsize(merged_text)))
+        try:
+            tumor_size_post_processing(pid, raw_tsize, patients_predict, top_k, think_text)  # noqa: F821
+        except NameError:
+            js = _json_load_relaxed(_extract_first_json_obj(raw_tsize)) or {}
+            patients_predict[pid]["TSIZE"] = _canon_tsize(js).get("tumor size","NA")
 
-    # 組裝每位病人的輸出
+        # 5) Lymph nodes
+        raw_nodes = str(query_engine.query(_prompt_nodes(merged_text)))
+        try:
+            node_examined_positive_post_processing(pid, raw_nodes, patients_predict, top_k, think_text)  # noqa: F821
+        except NameError:
+            js = _json_load_relaxed(_extract_first_json_obj(raw_nodes)) or {}
+            can = _canon_nodes(js)
+            patients_predict[pid]["NODE_EXAMINED"] = can.get("regional lymph nodes examined","NA")
+            patients_predict[pid]["NODE_POSITIVE"] = can.get("regional lymph nodes positive","NA")
+
+    #  組合回傳結果
     results = []
     for it in items:
-        pid = it.get("Patient_ID","NA")
+        pid = it.get("Patient_ID", "NA")
         pred = patients_predict.get(pid, {})
         results.append({
             "Patient_ID": pid,
@@ -2823,25 +2891,8 @@ def run_pipeline(items: Any):
                 "PATH_N":     pred.get("PATH_N","NA"),
                 "PATH_M":     pred.get("PATH_M","NA"),
                 "TSIZE":      pred.get("TSIZE","NA"),
-                # 若也要回傳淋巴兩欄，取消註解：
                 # "NODE_EXAMINED": pred.get("NODE_EXAMINED","NA"),
                 # "NODE_POSITIVE": pred.get("NODE_POSITIVE","NA"),
             }
         })
-        
-    # 產生填答率統計（非 "NA" 視為已填）
-    fields = ["CASITE","LATERALITY","HISTOLOGY","PATH_T","PATH_N","PATH_M","TSIZE"]
-    total = len(results)
-    fill_counts = {f: sum(1 for r in results if r["predictions"].get(f) and r["predictions"].get(f)!="NA") for f in fields}
-    fill_rates  = {k: round((fill_counts[k]/total) if total else 0.0, 3) for k in fields}
-
-    return {
-        "evaluation": {"cases": total, "fill_counts": fill_counts, "fill_rates": fill_rates,
-                       "note": "JSON-in/JSON-out pipeline (LLM if available, else rules)"},
-        "results": results,
-        "model_version": "openai-or-hf-0.1" if mode=="real-llm" else "rule-lite-0.1",
-        "latency_sec": round(time.time()-t0, 3),
-        "mode": mode,
-    }
-
-
+    return {"results": results}
