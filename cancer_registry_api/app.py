@@ -21,8 +21,8 @@ APP_VERSION = "5.1.1"
 # =========================
 # 外部模組/函式綁定（可用環境變數覆寫）
 # =========================
-DEFAULT_MODULE_BARE = "LlamaIndex_CancerRegistry_BestConfig_NoCoT"
-DEFAULT_MODULE_PKG = "canner_registry_api2.LlamaIndex_CancerRegistry_BestConfig_NoCoT"
+DEFAULT_MODULE_BARE = "LLM_CancerRegistry_BestConfig_NoCoT"
+DEFAULT_MODULE_PKG = "cancer_registry_api.LLM_CancerRegistry_BestConfig_NoCoT"
 EXTERNAL_MODULE = os.getenv("EXTERNAL_MODULE", DEFAULT_MODULE_BARE)
 EXTERNAL_FUNC = os.getenv("EXTERNAL_FUNC", "run_pipeline")
 
@@ -167,6 +167,7 @@ class AnalyzeReportsIn(BaseModel):
 # =========================
 # 動態載入外部入口（單一病人版）
 # =========================
+\
 def _dynamic_load_entrypoint() -> Callable[..., Dict[str, Any]]:
     """
     動態載入外部入口（預設 LlamaIndex_CancerRegistry_BestConfig_NoCoT.run_pipeline）：
@@ -239,27 +240,6 @@ async def run_json(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail="外部模組未回傳 'results' 欄位。")
 
     return {"results": raw_result["results"]}
-
-@app.post("/pipeline/run-json-file")
-async def run_json_file(file: UploadFile = File(...)) -> Dict[str, Any]:
-    """
-    僅接受 .json 檔，內容需為『單一病人 dict』；驗證成功後只回 results。
-    """
-    filename = (file.filename or "").lower()
-    if not filename.endswith(".json"):
-        raise HTTPException(status_code=400, detail="請上傳 .json 檔案（內容為單一病人 JSON）")
-
-    try:
-        raw_bytes = await file.read()
-        payload = json.loads(raw_bytes.decode("utf-8"))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"JSON 解析失敗：{e}")
-
-    if isinstance(payload, list):
-        raise HTTPException(status_code=400, detail="目前僅支援單一病人 JSON，請勿上傳陣列（list）。")
-
-    # 重用 /pipeline/run-json
-    return await run_json(payload)
 
 @app.get("/health")
 def health() -> Dict[str, Any]:
