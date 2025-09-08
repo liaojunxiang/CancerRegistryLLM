@@ -17,7 +17,7 @@ if not logger.handlers:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 
 # ======================
-# Document 類（若沒安裝 LlamaIndex 也可用 shim）
+# Document 類
 # ======================
 _USING_SHIM_DOCUMENT = False
 try:
@@ -266,27 +266,12 @@ class SimpleVectorIndex:
 # =======================
 
 THINK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
-#JSON_OBJ_RE = re.compile(r"\{(?:[^{}]|(?R))*\}", flags=re.DOTALL)
 
 #把 LLM 輸出裡 <think> ... </think> 的內容整個去掉
 def _strip_think(s: str) -> str:
     return THINK_RE.sub("", s)
 
 #LLM 回覆的文字裡，安全地擷取出「唯一一個 JSON 物件」並轉成 Python dict。
-# def _extract_single_json(s: str) -> Optional[Dict[str, Any]]:
-#     s = s.strip()
-#     s = _strip_think(s)
-#     m = JSON_OBJ_RE.search(s)
-#     if not m:
-#         return None
-#     fragment = m.group(0)
-#     try:
-#         obj = json.loads(fragment)
-#         if isinstance(obj, dict):
-#             return obj
-#     except Exception:
-#         return None
-#     return None
 def _extract_single_json(s: str) -> Optional[Dict[str, Any]]:
     s = (s or "").strip()
     s = _strip_think(s)
@@ -460,16 +445,6 @@ def run_pipeline(item: Dict[str, Any]) -> Dict[str, Any]:
         }
         return {
             "results": [empty_result],
-            #除錯用
-            # "intermediate": {
-            #     "using_document_shim": _USING_SHIM_DOCUMENT,
-            #     "patient_id": patient_id,
-            #     "total_reports_in": len(reports),
-            #     "reports_kept_after_filter": 0,
-            #     "allowed_types": sorted(list(allowed_types)),
-            #     "documents_preview": [],
-            #     "no_docs_reason": "沒有符合類型的報告",
-            # },
         }
 
     # (4) 建索引
@@ -504,23 +479,5 @@ def run_pipeline(item: Dict[str, Any]) -> Dict[str, Any]:
 
     return {
         "results": [result_obj],
-        # "intermediate": {
-        #     "using_document_shim": _USING_SHIM_DOCUMENT,
-        #     "patient_id": patient_id,
-        #     "total_reports_in": len(reports),
-        #     "reports_kept_after_filter": len(normalized_reports),
-        #     "allowed_types": sorted(list(allowed_types)),
-        #     "documents_preview": [
-        #         {
-        #             "text_head": (doc.text[:200] + ("..." if len(doc.text) > 200 else "")),
-        #             "metadata": doc.metadata,
-        #         } for doc in documents
-        #     ],
-        #     "retrieval_top_k": TOP_K,
-        #     "llm": OLLAMA_LLM,
-        #     "embed_model": OLLAMA_EMBED_MODEL,
-        #     "traces": debug_traces,
-        #     "task_config_path_used": TASK_CONFIG_PATH_DEFAULTS,
-        #     "tasks": [cfg["name"] for cfg in TASK_CONFIGS if cfg.get("enabled", True)],
-        # },
+        
     }
