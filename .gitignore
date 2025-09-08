@@ -33,3 +33,6 @@ checkpoints/
 .cache/
 .llama_index_cache/
 '@ | Out-File -Encoding utf8 .gitignore
+
+minimal-requirements.txt
+requirements-full-cpu.txt
