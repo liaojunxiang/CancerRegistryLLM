@@ -11,6 +11,8 @@
             "module": "uvicorn",
             "args": [
                 "api.main:app",
+                "--port",
+                "8012",
                 "--reload"
             ],
             "jinja": true,
