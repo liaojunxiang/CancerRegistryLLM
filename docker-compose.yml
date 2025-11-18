@@ -1,0 +1,26 @@
+version: '3.11'
+
+services:
+  api:
+    container_name: cancer_registry_api  # 設定容器名稱
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    image: cancer-registry-llm:latest  # 設定映像檔名稱
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+    environment:
+      - PYTHONUNBUFFERED=1
+    networks:
+      - cancer_registry_network
+    # 開發環境使用 reload
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+    
+    # 可選：設定重啟策略
+    restart: unless-stopped
+
+networks:
+  cancer_registry_network:
+    driver: bridge
