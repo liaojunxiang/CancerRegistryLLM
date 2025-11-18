@@ -17,7 +17,7 @@ ollama_host_url = os.getenv("OLLAMA_HOST")
 # 檢查一下 (可選，但有助於除錯)
 if not ollama_host_url:
     print("警告： OLLAMA_HOST 環境變數未設定！")
-    ollama_host_url = "http://192.168.1.215:1234" # 本地開發用的預設值
+    ollama_host_url = "http://192.168.0.215:1234" # 本地開發用的預設值
 
 
 class LLMModel():

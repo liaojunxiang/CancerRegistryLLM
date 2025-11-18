@@ -30,11 +30,11 @@ FIXED_TOP_K = 5
 ALL_TASKS = ['histology', 'gradeP', 'casiteLaterality', 'nodeExaminedNodePositive', 'pathTNM']
 
 TASK_FIELD_MAPPING = {
-    'histology': ['HISTOLOGY'],
+    'histology': ['HIST'],
     'gradeP': ['GRADE_P'],
-    'casiteLaterality': ['CASITE', 'LATERALITY'],
-    'nodeExaminedNodePositive': ['NODE_EXAMINED', 'NODE_POSITIVE'],
-    'pathTNM': ['PATH_T', 'PATH_N', 'PATH_M']
+    'casiteLaterality': ['CASITE', 'LATERAL'],
+    'nodeExaminedNodePositive': ['NEXAM', 'NPOSIT'],
+    'pathTNM': ['PT', 'PN', 'PM']
 }
 
 
