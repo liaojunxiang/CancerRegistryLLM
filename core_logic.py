@@ -21,7 +21,7 @@ from llama_index.core.postprocessor import KeywordNodePostprocessor # Added for 
 # Custom local modules
 from utils.JsonTextReader import JsonTextReader
 from utils.model import LLMModel
-
+from utils.cancer_config import get_cancer_specific_config
 # Dynamically imported prompt modules (will be imported within get_prompt_module)
 # from prompt.histology import PromptHistology
 # from prompt.gradeP import PromptGradeP
@@ -50,6 +50,7 @@ def get_prompt_module(task_name: str, cancer_type: str):
     else:
         raise ValueError(f"Unknown task: {task_name}")
 
+
 def run_extraction_task(
     task_name: str,
     cancer_type: str,
@@ -73,26 +74,36 @@ def run_extraction_task(
     RegistryOutput = None 
     
     reader = JsonTextReader(cancer_type)
-#添加
+    
+    # Get cancer-specific default values
+    cancer_config = get_cancer_specific_config(task_name, cancer_type)
+    
     if task_name == 'casiteLaterality':
-        field_map = {'CASITE': ('primary site', 'C341'), 'LATERALITY': ('laterality', '2')}
+        field_map = {'CASITE': ('primary site', cancer_config['CASITE']), 
+                     'LATERALITY': ('laterality', cancer_config['LATERALITY'])}
         RegistryOutput = reader.make_registry_output_model(**{'primary site': 'primary site', 'laterality': 'laterality'})
     elif task_name == 'histology':
-        field_map = {'HISTOLOGY': ('histology', '8140')}
+        field_map = {'HISTOLOGY': ('histology', cancer_config['HISTOLOGY'])}
         RegistryOutput = reader.make_registry_output_model(**{'histology': 'histology'})
         reader.setValidCodesAndCode_andKeywords(
             valid_codes=prompt_module.valid_codes,
             code_and_keywords=prompt_module.code_and_keywords
         )
     elif task_name == 'gradeP':
-        field_map = {'GRADE_P': ('grade pathological', '9')}
+        field_map = {'GRADE_P': ('grade pathological', cancer_config['GRADE_P'])}
         RegistryOutput = reader.make_registry_output_model(**{'grade pathological': 'grade pathological'})
     elif task_name == 'nodeExaminedNodePositive':
-        field_map = {'NODE_EXAMINED': ('regional lymph nodes examined', '00'), 'NODE_POSITIVE': ('regional lymph nodes positive', '98')}
-        RegistryOutput = reader.make_registry_output_model(**{'regional lymph nodes examined': 'regional lymph nodes examined', 'regional lymph nodes positive': 'regional lymph nodes positive'})
+        field_map = {'NODE_EXAMINED': ('regional lymph nodes examined', cancer_config['NODE_EXAMINED']), 
+                     'NODE_POSITIVE': ('regional lymph nodes positive', cancer_config['NODE_POSITIVE'])}
+        RegistryOutput = reader.make_registry_output_model(**{'regional lymph nodes examined': 'regional lymph nodes examined', 
+                                                              'regional lymph nodes positive': 'regional lymph nodes positive'})
     elif task_name == 'pathTNM':
-        field_map = {'PATH_T': ('pathologic T', '02'), 'PATH_N': ('pathologic N', 'X'), 'PATH_M': ('pathologic M', 'B')}
-        RegistryOutput = reader.make_registry_output_model(**{'pathologic T': 'pathologic T', 'pathologic N': 'pathologic N', 'pathologic M': 'pathologic M'})
+        field_map = {'PATH_T': ('pathologic T', cancer_config['PATH_T']), 
+                     'PATH_N': ('pathologic N', cancer_config['PATH_N']), 
+                     'PATH_M': ('pathologic M', cancer_config['PATH_M'])}
+        RegistryOutput = reader.make_registry_output_model(**{'pathologic T': 'pathologic T', 
+                                                              'pathologic N': 'pathologic N', 
+                                                              'pathologic M': 'pathologic M'})
     
     if RegistryOutput is None:
         raise ValueError(f"RegistryOutput could not be determined for task: {task_name}")
