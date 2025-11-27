@@ -1,5 +1,3 @@
-
-
 import os
 import json
 import mlflow
@@ -18,11 +16,28 @@ if __name__ == "__main__":
     # 任務名稱，可選: 'histology', 'gradeP', 'casiteLaterality', 'nodeExaminedNodePositive', 'pathTNM'
     tasks = ['histology', 'gradeP', 'casiteLaterality', 'nodeExaminedNodePositive', 'pathTNM']
     
-    # 癌症類型
-    cancer = "lung"
+    # 所有 16 種癌症類型
+    all_cancers = [
+        "bladder",
+        "breast",
+        "cervical",
+        "colorectal",
+        "esophageal",
+        "gastric",
+        "hematologic",
+        "laryngeal",
+        "liver",
+        "lung",
+        "nasopharyngeal",
+        "oral",
+        "ovarian",
+        "prostate",
+        "salivary_gland",
+        "uterus"
+    ]
     
     # 資料集路徑
-    data_path = rf'E:\Yuan\Project\htan_1\Corpus\2025_16_PNTN_移除非本院\raw_data\PNTN_Lung_Cancer.json'
+    raw_data_dir = rf'C:\Users\asus\OneDrive\桌面\CancerRegistryLLM\raw_data'
     
     # LMStudio 中的模型名稱
     model = "deepseek-r1-distill-llama-8b"
@@ -39,72 +54,105 @@ if __name__ == "__main__":
     # 檢索的文檔數量
     k = 5
     # --- 設定結束 ---
-    
-    # --- Load Data ---
-    patient_data = []
-    with open(data_path, 'r', encoding='utf-8') as f:
-        for line in f:
-            patient_data.append(json.loads(line))
 
     # --- MLflow Setup ---
     mlflow.set_tracking_uri(mlflow_uri)
-    mlflow.set_experiment(f"{cancer.title()}_Extraction_PNTN")
     
-    with mlflow.start_run():
+    # 第一層資料夾名稱（頂級實驗組織）
+    parent_experiment = "Cancer_Registry_Extraction_PNTN"
+    
+    # === 外層迴圈：遍歷所有 16 種癌症 ===
+    for cancer in all_cancers:
+        print(f"\n{'='*60}")
+        print(f"開始處理：{cancer.upper()} 癌症")
+        print(f"{'='*60}")
         
-        # 1. Log Parameters to MLflow
-        mlflow.log_params({
-            "tasks": tasks,
-            "cancer_type": cancer,
-            "model_name": model,
-            "reranker_model": reranker_model_name,
-            "use_cot": cot,
-            "use_reranker": use_rerank,
-            "top_k": k,
-            "data_path": data_path
-        })
+        # 構建該癌症類型的數據檔案路徑
+        cancer_display = cancer.replace('_', ' ').title()
+        data_file = os.path.join(raw_data_dir, f"PNTN_{cancer_display.replace(' ', '')}_Cancer.json")
         
-        for task in tasks:
-            # Get models from cache or initialize them
-            llm_model, reranker = get_models(
-                task_name=task,
-                cancer_type=cancer,
-                model_name=model,
-                reranker_model=reranker_model_name,
-                use_cot=cot,
-                use_reranker=use_rerank,
-                top_k=k,
-            )
-
-            patients_predict, avg_time, avg_prompt_tokens, avg_completion_tokens = run_extraction_task(
-                task_name=task,
-                cancer_type=cancer,
-                patient_data=patient_data,
-                model_name=model,
-                llm_model=llm_model,
-                reranker=reranker,
-                use_reranker=use_rerank,
-                top_k=k
-            )
+        # 檢查檔案是否存在
+        if not os.path.exists(data_file):
+            print(f"警告：找不到檔案 {data_file}，跳過此癌症類型")
+            continue
+        
+        # --- Load Data for this cancer type ---
+        patient_data = []
+        with open(data_file, 'r', encoding='utf-8') as f:
+            for line in f:
+                patient_data.append(json.loads(line))
+        
+        print(f"已載入 {len(patient_data)} 位患者的資料")
+        
+        # 設定 MLflow 實驗名稱（兩層結構）
+        # 第一層：Cancer_Registry_Extraction_PNTN
+        # 第二層：各個癌症類型
+        experiment_name = f"{parent_experiment}/{cancer.title()}"
+        mlflow.set_experiment(experiment_name)
+        
+        with mlflow.start_run():
             
-            # Log overall metrics to MLflow
-            mlflow.log_metrics({
-                f"{task}_avg_coding_time_sec": avg_time,
-                f"{task}_avg_prompt_tokens": avg_prompt_tokens,
-                f"{task}_avg_completion_tokens": avg_completion_tokens
+            # 1. Log Parameters to MLflow
+            mlflow.log_params({
+                "tasks": str(tasks),
+                "cancer_type": cancer,
+                "model_name": model,
+                "reranker_model": reranker_model_name,
+                "use_cot": cot,
+                "use_reranker": use_rerank,
+                "top_k": k,
+                "data_file": data_file,
+                "patient_count": len(patient_data)
             })
             
-            # Create a temporary directory for output files
-            output_dir = "output"
-            os.makedirs(output_dir, exist_ok=True)
-            
-            # Write prediction to file
-            output_path = os.path.join(output_dir, f"{task}_prediction.json")
-            with open(output_path, 'w', encoding='utf-8') as f:
-                json.dump(patients_predict, f, indent=4)
-            
-            # Log output file as artifact
-            mlflow.log_artifact(output_path, artifact_path=f"outputs/{task}")
+            # === 內層迴圈：遍歷所有任務 ===
+            for task in tasks:
+                print(f"\n  執行任務：{task}")
+                
+                # Get models from cache or initialize them
+                llm_model, reranker = get_models(
+                    task_name=task,
+                    cancer_type=cancer,
+                    model_name=model,
+                    reranker_model=reranker_model_name,
+                    use_cot=cot,
+                    use_reranker=use_rerank,
+                    top_k=k,
+                )
 
-    print("\n--- MLflow logging complete. ---")
+                patients_predict, avg_time, avg_prompt_tokens, avg_completion_tokens = run_extraction_task(
+                    task_name=task,
+                    cancer_type=cancer,
+                    patient_data=patient_data,
+                    model_name=model,
+                    llm_model=llm_model,
+                    reranker=reranker,
+                    use_reranker=use_rerank,
+                    top_k=k
+                )
+                
+                # Log overall metrics to MLflow
+                mlflow.log_metrics({
+                    f"{task}_avg_coding_time_sec": avg_time,
+                    f"{task}_avg_prompt_tokens": avg_prompt_tokens,
+                    f"{task}_avg_completion_tokens": avg_completion_tokens
+                })
+                
+                # Create a temporary directory for output files
+                output_dir = "output"
+                os.makedirs(output_dir, exist_ok=True)
+                
+                # Write prediction to file
+                output_path = os.path.join(output_dir, f"{cancer}_{task}_prediction.json")
+                with open(output_path, 'w', encoding='utf-8') as f:
+                    json.dump(patients_predict, f, indent=4)
+                
+                # Log output file as artifact
+                mlflow.log_artifact(output_path, artifact_path=f"outputs/{cancer}/{task}")
+                
+                print(f"    ✓ {task} 完成 - 平均時間: {avg_time:.4f}秒")
+
+    print("\n" + "="*60)
+    print("--- 所有癌症類型的處理完成 ---")
     print(f"Results sent to MLflow server at {mlflow_uri}")
+    print("="*60)

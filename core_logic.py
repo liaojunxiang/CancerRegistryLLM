@@ -73,12 +73,12 @@ def run_extraction_task(
     RegistryOutput = None 
     
     reader = JsonTextReader(cancer_type)
-
+#添加
     if task_name == 'casiteLaterality':
-        field_map = {'CASITE': ('primary site', 'C341'), 'LATERAL': ('laterality', '2')}
+        field_map = {'CASITE': ('primary site', 'C341'), 'LATERALITY': ('laterality', '2')}
         RegistryOutput = reader.make_registry_output_model(**{'primary site': 'primary site', 'laterality': 'laterality'})
     elif task_name == 'histology':
-        field_map = {'HIST': ('histology', '8140')}
+        field_map = {'HISTOLOGY': ('histology', '8140')}
         RegistryOutput = reader.make_registry_output_model(**{'histology': 'histology'})
         reader.setValidCodesAndCode_andKeywords(
             valid_codes=prompt_module.valid_codes,
@@ -88,10 +88,10 @@ def run_extraction_task(
         field_map = {'GRADE_P': ('grade pathological', '9')}
         RegistryOutput = reader.make_registry_output_model(**{'grade pathological': 'grade pathological'})
     elif task_name == 'nodeExaminedNodePositive':
-        field_map = {'NEXAM': ('regional lymph nodes examined', '00'), 'NPOSIT': ('regional lymph nodes positive', '98')}
+        field_map = {'NODE_EXAMINED': ('regional lymph nodes examined', '00'), 'NODE_POSITIVE': ('regional lymph nodes positive', '98')}
         RegistryOutput = reader.make_registry_output_model(**{'regional lymph nodes examined': 'regional lymph nodes examined', 'regional lymph nodes positive': 'regional lymph nodes positive'})
     elif task_name == 'pathTNM':
-        field_map = {'PT': ('pathologic T', '02'), 'PN': ('pathologic N', 'X'), 'PM': ('pathologic M', 'B')}
+        field_map = {'PATH_T': ('pathologic T', '02'), 'PATH_N': ('pathologic N', 'X'), 'PATH_M': ('pathologic M', 'B')}
         RegistryOutput = reader.make_registry_output_model(**{'pathologic T': 'pathologic T', 'pathologic N': 'pathologic N', 'pathologic M': 'pathologic M'})
     
     if RegistryOutput is None:

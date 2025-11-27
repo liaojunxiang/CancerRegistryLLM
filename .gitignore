@@ -185,3 +185,5 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 database.db-journal
+
+raw_data/

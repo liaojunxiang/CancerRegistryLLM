@@ -25,7 +25,7 @@ FIXED_RERANKER_MODEL = "BAAI/bge-reranker-v2-m3"
 FIXED_USE_COT = True
 FIXED_USE_RERANKER = True
 FIXED_TOP_K = 5
-
+#添加
 # --- Predefined Tasks ---
 ALL_TASKS = ['histology', 'gradeP', 'casiteLaterality', 'nodeExaminedNodePositive', 'pathTNM']
 

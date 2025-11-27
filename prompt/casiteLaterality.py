@@ -60,12 +60,7 @@ class promptCasiteLaterality:
 
             Step 3: Extract Information
             Determine the exact region within the respiratory system where the lung cancer is located by referencing the following codes:
-            C340: Main bronchus
-            C341: Upper lobe of the lung
-            C342: Middle lobe of the lung
-            C343: Lower lobe of the lung
-            C348: Overlapping lesion of the lung
-            C349: Lung, not otherwise specified (NOS)
+            {self.CASITE_Role}
 
             Identify the laterality using these codes:
             1: Right side
