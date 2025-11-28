@@ -150,6 +150,52 @@ if __name__ == "__main__":
                 # Log output file as artifact
                 mlflow.log_artifact(output_path, artifact_path=f"outputs/{cancer}/{task}")
                 
+                # === 添加算分功能 ===
+                # 調用 JsonTextReader 的評估函數
+                try:
+                    from utils.JsonTextReader import JsonTextReader
+                    reader = JsonTextReader(cancer)
+                    
+                    # 獲取該任務對應的欄位名稱
+                    field_map_keys = list(patients_predict[list(patients_predict.keys())[0]].keys())
+                    
+                    # 針對該任務的主要欄位進行評估
+                    task_field_map = {
+                        'casiteLaterality': ['CASITE', 'LATERALITY'],
+                        'histology': ['HISTOLOGY'],
+                        'gradeP': ['GRADE_P'],
+                        'nodeExaminedNodePositive': ['NODE_EXAMINED', 'NODE_POSITIVE'],
+                        'pathTNM': ['PATH_T', 'PATH_N', 'PATH_M']
+                    }
+                    
+                    if task in task_field_map:
+                        for col_name in task_field_map[task]:
+                            metrics, jsonl_path, eval_path = reader.write_and_evaluate_nodes(
+                                model_name=model,
+                                keywords_filter=False,
+                                reranker=use_rerank,
+                                reflection=True,
+                                top_k=k,
+                                patients_predict=patients_predict,
+                                patients_label=patient_data,
+                                path_str=raw_data_dir,
+                                system_prompt_cot_exists=cot,
+                                colName=col_name,
+                                beta=1.0
+                            )
+                            
+                            # Log evaluation metrics to MLflow
+                            mlflow.log_metrics({
+                                f"{task}_{col_name}_precision": metrics['precision'],
+                                f"{task}_{col_name}_recall": metrics['recall'],
+                                f"{task}_{col_name}_fscore": metrics['fscore']
+                            })
+                            
+                            # Log evaluation file as artifact
+                            mlflow.log_artifact(eval_path, artifact_path=f"evaluations/{cancer}/{task}")
+                except Exception as e:
+                    print(f"    ⚠ 評估失敗: {str(e)}")
+                
                 print(f"    ✓ {task} 完成 - 平均時間: {avg_time:.4f}秒")
 
     print("\n" + "="*60)
