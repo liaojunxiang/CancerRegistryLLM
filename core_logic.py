@@ -80,10 +80,10 @@ def run_extraction_task(
     
     if task_name == 'casiteLaterality':
         field_map = {'CASITE': ('primary site', cancer_config['CASITE']), 
-                     'LATERALITY': ('laterality', cancer_config['LATERALITY'])}
+                     'LATERAL': ('laterality', cancer_config['LATERALITY'])}
         RegistryOutput = reader.make_registry_output_model(**{'primary site': 'primary site', 'laterality': 'laterality'})
     elif task_name == 'histology':
-        field_map = {'HISTOLOGY': ('histology', cancer_config['HISTOLOGY'])}
+        field_map = {'HIST': ('histology', cancer_config['HISTOLOGY'])}
         RegistryOutput = reader.make_registry_output_model(**{'histology': 'histology'})
         reader.setValidCodesAndCode_andKeywords(
             valid_codes=prompt_module.valid_codes,
@@ -93,14 +93,14 @@ def run_extraction_task(
         field_map = {'GRADE_P': ('grade pathological', cancer_config['GRADE_P'])}
         RegistryOutput = reader.make_registry_output_model(**{'grade pathological': 'grade pathological'})
     elif task_name == 'nodeExaminedNodePositive':
-        field_map = {'NODE_EXAMINED': ('regional lymph nodes examined', cancer_config['NODE_EXAMINED']), 
-                     'NODE_POSITIVE': ('regional lymph nodes positive', cancer_config['NODE_POSITIVE'])}
+        field_map = {'NEXAM': ('regional lymph nodes examined', cancer_config['NODE_EXAMINED']), 
+                     'NPOSIT': ('regional lymph nodes positive', cancer_config['NODE_POSITIVE'])}
         RegistryOutput = reader.make_registry_output_model(**{'regional lymph nodes examined': 'regional lymph nodes examined', 
                                                               'regional lymph nodes positive': 'regional lymph nodes positive'})
     elif task_name == 'pathTNM':
-        field_map = {'PATH_T': ('pathologic T', cancer_config['PATH_T']), 
-                     'PATH_N': ('pathologic N', cancer_config['PATH_N']), 
-                     'PATH_M': ('pathologic M', cancer_config['PATH_M'])}
+        field_map = {'PT': ('pathologic T', cancer_config['PATH_T']), 
+                     'PN': ('pathologic N', cancer_config['PATH_N']), 
+                     'PM': ('pathologic M', cancer_config['PATH_M'])}
         RegistryOutput = reader.make_registry_output_model(**{'pathologic T': 'pathologic T', 
                                                               'pathologic N': 'pathologic N', 
                                                               'pathologic M': 'pathologic M'})
