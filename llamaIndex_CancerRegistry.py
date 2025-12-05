@@ -37,7 +37,7 @@ if __name__ == "__main__":
     ]
     
     # 資料集路徑
-    raw_data_dir = rf'C:\Users\asus\OneDrive\桌面\CancerRegistryLLM\raw_data'
+    raw_data_dir = rf'C:\Users\Liao Jun Xiang\Desktop\CancerRegistryLLM\raw_data'
     
     # LMStudio 中的模型名稱
     model = "deepseek-r1-distill-llama-8b"
@@ -83,11 +83,10 @@ if __name__ == "__main__":
                 patient_data.append(json.loads(line))
         
         print(f"已載入 {len(patient_data)} 位患者的資料")
-        
-        # 設定 MLflow 實驗名稱（兩層結構）
-        # 第一層：Cancer_Registry_Extraction_PNTN
-        # 第二層：各個癌症類型
-        experiment_name = f"{parent_experiment}/{cancer.title()}"
+       
+        # 設定 MLflow 實驗名稱
+        # 所有癌症類型都記錄在同一個實驗中
+        experiment_name = parent_experiment
         mlflow.set_experiment(experiment_name)
         
         with mlflow.start_run():

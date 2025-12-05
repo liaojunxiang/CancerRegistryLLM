@@ -2,7 +2,7 @@
 from typing import Dict, Any
 
 extraction_request_example: Dict[str, Any] ={
-  "cancerType": "lung",
+  "cancerType": "bladder",
   "patientId": "LUNG_0001",
   "reports": [
     {

@@ -72,7 +72,43 @@ class promptNodeExaminedNodePositive:
             Confirm that the document directly pertains to the diagnosis and characterization of {self.cancerType}. Focus on reports that explicitly address {self.registryItem1} and {self.registryItem2}, along with any related attributes.
 
             Step 3: Extract Information
-            [Follow the detailed instructions for extracting {self.registryItem1} and {self.registryItem2} as outlined in the system prompt above.]
+            Regional Lymph Nodes Examined
+            Extract the total number of regional lymph nodes examined during the initial treatment using the following coding scheme:
+            00: Clinical evaluation only. No pathological examination of lymph nodes. Dissection of lymph node drainage areas was performed, but no lymphoid tissue was identified during pathological examination.
+            01–89 (substitute with actual values): Number of lymph nodes examined ranges from 1 to 89. Record the exact number as specified in the report (e.g., "10" if 10 nodes were examined).
+            95: No lymph nodes removed (e.g., via aspiration or core biopsy).
+            96: Lymph nodes removed, but the exact number is unknown (via sampling).
+            97: Lymph nodes removed, but the exact number is unknown (via dissection). Also use this code when both sampling and dissection were performed, but the total number is unknown.
+            98: Lymph nodes removed surgically, but the number is not specified in the record. Unclear whether by sampling or dissection. Examined, but number unknown.
+            99: Unknown if regional lymph nodes were examined. Not documented in the medical record.
+
+            If coded as 00, the "regional lymph nodes positive" field must be 98.
+            Include all lymph nodes removed via diagnostic procedures (e.g., aspiration, core biopsy) and surgical excision (e.g., dissection) in the total count.
+            For lymph nodes from the same chain:
+            Count only the surgical excision samples in the total.
+            Do not sum counts from diagnostic procedures and surgical excision performed on the same chain.
+            For lymph nodes from different chains:
+            Sum counts from diagnostic procedures and surgical excision.
+            If the source of a diagnostic sample is unclear, assume it originates from the same chain as the surgical excision and do not sum the counts.
+            In cases of discrepancies, prioritize the following sources in order: final diagnosis, CAP protocol, microscopic report, and gross description.
+
+            Regional Lymph Nodes Positive
+            Extract the total number of positive regional lymph nodes during the initial treatment using the following coding scheme:
+            00: No regional lymph node involvement.
+            01–89 (substitute with actual values): Number of positive lymph nodes ranges from 1 to 89. Record the exact number as specified in the report (e.g., "2" if 2 nodes are positive).
+            95: Positive lymph nodes identified (via aspiration or core biopsy).
+            97: Positive lymph nodes identified, but the exact number is unknown.
+            98: Clinical evaluation only. No lymph nodes removed or examined. Dissection of lymph node drainage areas was performed, but no lymphoid tissue was identified in pathological examination.
+            99: Unknown whether regional lymph nodes were involved.
+
+            If coded as 98, the "regional lymph nodes examined" field must be 00.
+            For lymph nodes from the same chain:
+            Count only the surgical excision samples in the total.
+            Do not sum counts from diagnostic procedures and surgical excision performed on the same chain.
+            For lymph nodes from different chains:
+            Sum counts from diagnostic procedures and surgical excision.
+            If the source of a diagnostic sample is unclear, assume it originates from the same chain as the surgical excision and do not sum the counts.
+            In cases of discrepancies, prioritize the following sources in order: final diagnosis, CAP protocol, microscopic report, and gross description.
 
             Your response must be a single, valid JSON object with the following structure:
             "explain": "[Provide a clear explanation based on the document]",
