@@ -83,6 +83,25 @@ if __name__ == "__main__":
                 patient_data.append(json.loads(line))
         
         print(f"已載入 {len(patient_data)} 位患者的資料")
+        # ==========================================
+        # ★★★ 新增這一段：資料欄位名稱翻譯機 ★★★
+        # 目的是讓資料配合程式碼 (HISTOLOGY -> HIST)，確保能算出分數
+        # ==========================================
+        for p in patient_data:
+            # 1. 組織型態 (Histology)
+            if 'HISTOLOGY' in p: p['HIST'] = p['HISTOLOGY']
+            
+            # 2. 淋巴結 (Nodes)
+            if 'NODE_EXAMINED' in p: p['NEXAM'] = p['NODE_EXAMINED']
+            if 'NODE_POSITIVE' in p: p['NPOSIT'] = p['NODE_POSITIVE']
+            
+            # 3. TNM 分期
+            if 'PATH_T' in p: p['PT'] = p['PATH_T']
+            if 'PATH_N' in p: p['PN'] = p['PATH_N']
+            if 'PATH_M' in p: p['PM'] = p['PATH_M']
+            
+            # 4. 側性 (Laterality)
+            if 'LATERALITY' in p: p['LATERAL'] = p['LATERALITY']
        
         # 設定 MLflow 實驗名稱
         # 所有癌症類型都記錄在同一個實驗中
