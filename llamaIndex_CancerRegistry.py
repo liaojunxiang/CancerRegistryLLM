@@ -32,7 +32,7 @@ if __name__ == "__main__":
         "oral",
         "ovarian",
         "prostate",
-        "salivary_gland",
+        "salivarygland",
         "uterus"
     ]
     
