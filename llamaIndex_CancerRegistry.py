@@ -178,12 +178,14 @@ if __name__ == "__main__":
                     field_map_keys = list(patients_predict[list(patients_predict.keys())[0]].keys())
                     
                     # 針對該任務的主要欄位進行評估
+                    # 修正：這裡的 Key 必須對應到 patients_predict (JSONL) 裡面的 Key
+                    # 也就是我們在前面做過 mapping 的簡寫 (HIST, NEXAM, PT...)
                     task_field_map = {
-                        'casiteLaterality': ['CASITE', 'LATERALITY'],
-                        'histology': ['HISTOLOGY'],
-                        'gradeP': ['GRADE_P'],
-                        'nodeExaminedNodePositive': ['NODE_EXAMINED', 'NODE_POSITIVE'],
-                        'pathTNM': ['PATH_T', 'PATH_N', 'PATH_M']
+                        'casiteLaterality': ['CASITE', 'LATERALITY'], # 這裡通常不用改，除非您有縮寫
+                        'histology': ['HIST'],                        # HISTOLOGY -> HIST
+                        'gradeP': ['GRADE_P'],                        # 確認一下 JSONL 裡是 GRADE 還是 GRADE_P
+                        'nodeExaminedNodePositive': ['NEXAM', 'NPOSIT'], # NODE_EXAMINED -> NEXAM
+                        'pathTNM': ['PT', 'PN', 'PM']                 # PATH_T -> PT
                     }
                     
                     if task in task_field_map:

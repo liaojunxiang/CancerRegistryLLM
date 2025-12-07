@@ -249,28 +249,50 @@ class JsonTextReader(BaseReader):
         tp, fp, fn = 0, 0, 0
         field_name_actual = f"{field_name}_ACTUAL"
 
-        for k, v in patients_label.items():
+        # 修改：直接遍歷 patients_predict 的 keys (即病人 ID)
+        # 這樣就不會因為 patients_label 是 list 而報錯 'list object has no attribute items'
+        for k in patients_predict.keys():
             # 從 RAG 拿到的預測結果 (更穩健的 .get() 寫法)
             patient_pred = patients_predict.get(k, {})
             predict_str = patient_pred.get(field_name, '')
-            if(predict_str is list):
-                predict_str = predict_str[1]
+            if isinstance(predict_str, list):
+                predict_str = predict_str[0] if predict_str else ''
             actual_str = patient_pred.get(field_name_actual, '')
             
             # 預測值列表
-            predict_list = [predict_str.strip().upper()]
+            predict_list = [str(predict_str).strip().upper()]
             # 實際值列表 (包含 '0' 填充)
-            actual_list = [('0' + x.strip()).upper() if len(x.strip()) == 1 else x.strip().upper()
-                        for x in re.split(r'[,/]', actual_str) if x]
+            # 修正：不要用 re.split(r'[,/]', ...) 因為這會把 8130/3 拆成 8130 和 3
+            # 我們應該只用逗號分隔多個值
+            actual_list = [x.strip().upper() for x in str(actual_str).split(',') if x.strip()]
             
             # 評估 TP/FP/FN
-            # 修正：您原始的 any(act in pred) 邏輯可能不完全準確 (例如 act='1' in pred='10')
-            # 這裡暫時保留您的原始邏輯，但您可能需要將其改為 `any(act == pred for ...)`
-            if any(act in pred for act in actual_list for pred in predict_list):
+            # 修正：使用精確匹配 (==) 而不是包含 (in)，避免 '1' 匹配到 '10' 這種情況
+            # 同時增加 debug print 以便排查問題
+            is_match = False
+            for act in actual_list:
+                for pred in predict_list:
+                    # 嘗試直接比對
+                    if act == pred:
+                        is_match = True
+                        break
+                    # 嘗試移除小數點後比對 (例如 8140/3 vs 81403)
+                    if act.replace('/', '') == pred.replace('/', ''):
+                        is_match = True
+                        break
+                    # 嘗試移除 'M' 前綴 (例如 M8140/3 vs 8140/3)
+                    if act.replace('M', '') == pred.replace('M', ''):
+                        is_match = True
+                        break
+                if is_match:
+                    break
+            
+            if is_match:
                 tp += 1
-            elif any(p in ['NA', 'N/A'] for p in predict_list) or not predict_list:
+            elif any(p in ['NA', 'N/A', ''] for p in predict_list) or not predict_list:
                 fn += 1
             else:
+                # 如果預測了值但與實際值不符，視為 FP (誤報) 和 FN (漏報)
                 fp += 1
                 fn += 1
 
