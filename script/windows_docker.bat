@@ -37,7 +37,7 @@ echo Starting new container...
 docker run -d ^
   --name cancer_registry_api ^
   -p 8000:8000 ^
-  -e OLLAMA_HOST="http://host.docker.internal:11434" ^
+  -e OLLAMA_HOST="http://host.docker.internal:1234" ^
   -v "%cd%:/app" ^
   -e PYTHONUNBUFFERED=1 ^
   cancer-registry-llm:latest ^
